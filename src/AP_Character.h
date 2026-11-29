@@ -84,6 +84,8 @@ namespace ModArchipelaWoW
         bool WantsHeldOffHands() const;
         /// The level the run ends at, 0 until the slot data has arrived.
         uint8 GetMaxLevel() const;
+        /// The level experience can take the character to: the run's, or the one its Progressive Level Caps allow.
+        uint8 GetLevelCap() const;
         /// The level a level goal is won at, 0 for the other goals and until the slot data has arrived.
         uint8 GetGoalLevel() const;
         bool PrefersCasterWorldBuffs() const;
@@ -210,6 +212,12 @@ namespace ModArchipelaWoW
         /// Rebuilt from the item list the server replays on every connection, like progressiveCounts.
         std::vector<int> heirloomWeaponSenders;
         uint8 maxLevel;
+        /// Set when the slot's Progressive Level Cap items cap the level experience can reach, which the
+        /// character's own level then follows instead of waiting for Level Up items.
+        bool progressiveLevelCap;
+        /// Progressive Level Cap items received. Rebuilt from the item list the server replays on every
+        /// connection, like progressiveCounts.
+        uint32 levelCapItems;
         uint8 apLevel;
         uint32 apExp;
         uint32 xpForLevel;
@@ -230,6 +238,8 @@ namespace ModArchipelaWoW
 
         void GivePetXP(uint32 xp, uint8 xpSource) const;
         void GiveArchipelagoExperience(uint32 xp, Unit* victim);
+        /// Whether experience has nowhere to go: the level cap reached, the run's or the Progressive Level Caps'.
+        bool IsExperienceCapped() const;
         Player* GetSoulstoneTarget() const;
         void ApplySoulstone(Player* target);
         void ApplyWorldBuff();

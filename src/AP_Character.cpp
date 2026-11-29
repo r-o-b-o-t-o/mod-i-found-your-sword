@@ -105,6 +105,9 @@ constexpr uint32 DEFAULT_SOULSTONE_DURATION_MINUTES = 60;
 constexpr uint32 DEFAULT_GOLD_POUCH_MULTIPLIER = 100;
 // Percent of the Stone Shop's own prices
 constexpr uint32 DEFAULT_SHOP_PRICE_MULTIPLIER = 100;
+// The randomize_level_ups option's values
+constexpr uint32 LEVEL_UPS_SHUFFLED = 1;
+constexpr uint32 LEVEL_UPS_PROGRESSIVE_LEVEL_CAP = 2;
 // Soulstone Resurrection's own range
 constexpr float SOULSTONE_RANGE = 30.0f;
 
@@ -173,6 +176,8 @@ namespace ModArchipelaWoW
         heirloomWeaponsSent(0),
         heirloomWeaponSenders(),
         maxLevel(0),
+        progressiveLevelCap(false),
+        levelCapItems(0),
         apLevel(1),
         apExp(0),
         xpForLevel(0),
@@ -378,6 +383,16 @@ namespace ModArchipelaWoW
         return maxLevel;
     }
 
+    uint8 AP_Character::GetLevelCap() const
+    {
+        if (!progressiveLevelCap)
+        {
+            return maxLevel;
+        }
+
+        return static_cast<uint8>(std::min<uint32>(maxLevel, 1 + levelCapItems));
+    }
+
     uint8 AP_Character::GetGoalLevel() const
     {
         // The level goals are the Level 10 to Level 80 achievements, 6 to 13.
@@ -493,6 +508,17 @@ namespace ModArchipelaWoW
         }
 
         chat.SendSysMessage(fmt::format("Archipelago level |cFF4CFF00{}|r of |cFF4CFF00{}|r", apLevel, maxLevel));
+
+        if (progressiveLevelCap)
+        {
+            if (apLevel >= GetLevelCap())
+            {
+                chat.SendSysMessage(fmt::format("Level cap |cFF4CFF00{}|r reached - the next Progressive Level Cap lets you earn another level.", GetLevelCap()));
+                return;
+            }
+
+            chat.SendSysMessage(fmt::format("Level cap: |cFF4CFF00{}|r", GetLevelCap()));
+        }
 
         // The XP table stops at the realm's level cap, so do not divide blindly.
         if (xpForLevel == 0)
@@ -665,7 +691,7 @@ namespace ModArchipelaWoW
         // the pet its XP first, or it never earns a level of its own.
         GivePetXP(xp, xpSource);
 
-        if (apLevel >= maxLevel)
+        if (IsExperienceCapped())
         {
             xp = 0;
             return;
@@ -695,6 +721,11 @@ namespace ModArchipelaWoW
         // GiveLevel rewrote PLAYER_NEXT_LEVEL_XP; the core batches it into the next map update,
         // which precedes the world update that flushes the flag, so a send from here would lose.
         experienceBarStale = true;
+
+        if (IsSlotConnected())
+        {
+            ap->Set(ap->GetPlayerNumber(), "level", player->GetLevel());
+        }
     }
 
     void AP_Character::OnPlayerSendInitialPacketsBeforeAddToMap()
@@ -969,7 +1000,7 @@ namespace ModArchipelaWoW
             Acore::Containers::RandomResize(locations, scrollOfDivinationHints);
             HintLocations(std::move(locations));
         }
-        else if (spell->m_CastItem->GetEntry() == TOME_OF_INSIGHT_ITEM_ID && apLevel < maxLevel)
+        else if (spell->m_CastItem->GetEntry() == TOME_OF_INSIGHT_ITEM_ID && !IsExperienceCapped())
         {
             uint64 experience = uint64(xpForLevel) * tomeOfInsightExperience / 100;
             GiveArchipelagoExperience(std::max<uint32>(static_cast<uint32>(experience), 1), nullptr);
@@ -1030,6 +1061,12 @@ namespace ModArchipelaWoW
             if (apLevel >= maxLevel || xpForLevel == 0)
             {
                 chat.SendSysMessage("|cFFFF0000You have reached the Archipelago level cap, the tome has nothing left to teach you.");
+                return false;
+            }
+
+            if (IsExperienceCapped())
+            {
+                chat.SendSysMessage("|cFFFF0000You have reached your level cap, the tome has nothing to teach you until your next Progressive Level Cap.");
                 return false;
             }
         }
@@ -1625,6 +1662,20 @@ namespace ModArchipelaWoW
 
         if (itemId == items.levels)
         {
+            if (progressiveLevelCap)
+            {
+                if (!alreadyCounted)
+                {
+                    ++levelCapItems;
+                }
+
+                if (!alreadyRewarded)
+                {
+                    ChatHandler(player->GetSession()).SendSysMessage(fmt::format("Your level cap is now |cFF4CFF00{}|r.", GetLevelCap()));
+                }
+                return;
+            }
+
             if (!alreadyRewarded)
             {
                 player->GiveLevel(player->GetLevel() + 1);
@@ -1683,12 +1734,19 @@ namespace ModArchipelaWoW
             player->SendLogXPGain(xp, victim, 0);
         }
 
+        uint8 levelCap = GetLevelCap();
         apExp += xp;
 
-        while (xpForLevel > 0 && apExp >= xpForLevel)
+        while (xpForLevel > 0 && apExp >= xpForLevel && apLevel < levelCap)
         {
             ++apLevel;
             apExp -= xpForLevel;
+
+            // Never down: the character's level is saved apart from apLevel, and may be the one ahead
+            if (progressiveLevelCap && player->GetLevel() < apLevel)
+            {
+                player->GiveLevel(apLevel);
+            }
 
             auto checkId = locations.levels.GetLocationId(apLevel);
             if (checkId.has_value())
@@ -1699,7 +1757,25 @@ namespace ModArchipelaWoW
             LoadXPForLevel();
         }
 
+        // Experience stops at the start of the cap's level. Callers only get here below the cap, so this is the level it was reached at.
+        if (apLevel >= levelCap)
+        {
+            apExp = 0;
+
+            if (progressiveLevelCap && apLevel < maxLevel)
+            {
+                ChatHandler(player->GetSession()).SendSysMessage(
+                    "|cFFFFF380You have reached your level cap. Receiving a Progressive Level Cap item lets you earn another level.");
+            }
+        }
+
         SendExperienceBar();
+    }
+
+    bool AP_Character::IsExperienceCapped() const
+    {
+        // maxLevel is 0 until the slot data arrives, so nothing is counted before then
+        return apLevel >= maxLevel || apLevel >= GetLevelCap();
     }
 
     Player* AP_Character::GetSoulstoneTarget() const
@@ -2350,6 +2426,8 @@ namespace ModArchipelaWoW
             soulstoneDurationMinutes = options.value("enduring_soulstone_duration", DEFAULT_SOULSTONE_DURATION_MINUTES);
             goldPouchMultiplier = options.value("gold_pouch_multiplier", DEFAULT_GOLD_POUCH_MULTIPLIER);
             shopPriceMultiplier = options.value("stone_shop_price_multiplier", DEFAULT_SHOP_PRICE_MULTIPLIER);
+            // Missing from seeds generated before the apworld had a Progressive Level Cap
+            progressiveLevelCap = options.value("randomize_level_ups", LEVEL_UPS_SHUFFLED) == LEVEL_UPS_PROGRESSIVE_LEVEL_CAP;
 
             const auto& locationData = data.at("locations");
             for (const auto& level : locationData.at("levels"))
@@ -2510,6 +2588,12 @@ namespace ModArchipelaWoW
             ap->ConnectUpdate(0b111, tags);
         }
 
+        // The character's level follows the experience in this mode, and is saved apart from it
+        if (progressiveLevelCap && player->GetLevel() < apLevel)
+        {
+            player->GiveLevel(apLevel);
+        }
+
         apStone.CreateItem();
         SaveToDatabase();
         SendExperienceBar();
@@ -2531,6 +2615,8 @@ namespace ModArchipelaWoW
 
         // For the launcher's tracker portrait: 0 male, 1 female
         ap->Set(ap->GetPlayerNumber(), "gender", player->getGender());
+        // For the tracker too, which only knows the level items: with a Progressive Level Cap, the level isn't their count
+        ap->Set(ap->GetPlayerNumber(), "level", player->GetLevel());
         // On every connection, as the quests done while disconnected weren't sent
         SendRewardedQuests();
 
