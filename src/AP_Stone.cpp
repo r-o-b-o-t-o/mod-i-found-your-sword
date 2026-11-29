@@ -28,6 +28,7 @@
 #include "SharedDefines.h"
 #include "Spell.h"
 #include "SpellAuraDefines.h"
+#include "SpellHistory.h"
 #include "SpellInfo.h"
 #include "SpellMgr.h"
 #include "TemporarySummon.h"
@@ -129,7 +130,7 @@ constexpr uint32 GOSSIP_TEXT_HEIRLOOM_WEAPON_SLOTS = 100509;
 constexpr uint32 GOSSIP_TEXT_HEIRLOOM_WEAPONS = 100510;
 // Serverside-only, it only carries the cooldown: the core saves a spell cooldown with the character.
 constexpr uint32 FRIEND_TELEPORT_SPELL_ID = 100501;
-constexpr uint32 FRIEND_TELEPORT_COOLDOWN = 30 * MINUTE * IN_MILLISECONDS;
+constexpr std::chrono::minutes FRIEND_TELEPORT_COOLDOWN(30);
 
 // TypeFlags in GlyphProperties.dbc and GlyphSlot.dbc
 constexpr uint32 GLYPH_TYPE_MAJOR = 0;
@@ -532,7 +533,7 @@ namespace ModArchipelaWoW
         // the gossip frame for the longer area names, Craftsmen's Terrace among them. Only one of the
         // two matters at a time anyway -- where the hearth sits while it can be used, how long is left
         // while it cannot.
-        uint32 cooldown = player->GetSpellCooldownDelay(HEARTHSTONE_SPELL_ID);
+        uint32 cooldown = player->GetSpellHistory()->GetRemainingCooldown(HEARTHSTONE_SPELL_ID);
         std::string hearthstone;
 
         if (cooldown > 0)
@@ -552,7 +553,7 @@ namespace ModArchipelaWoW
 
         if (apCharacter->IsFriendTeleportUnlocked())
         {
-            uint32 friendCooldown = player->GetSpellCooldownDelay(FRIEND_TELEPORT_SPELL_ID);
+            uint32 friendCooldown = player->GetSpellHistory()->GetRemainingCooldown(FRIEND_TELEPORT_SPELL_ID);
             std::string friendTeleport = friendCooldown > 0
                 ? fmt::format("Teleport to Friend - |cFFC80000{}", secsToTimeString(CooldownSeconds(friendCooldown), true))
                 : std::string("Teleport to Friend");
@@ -717,7 +718,7 @@ namespace ModArchipelaWoW
 
         // The client's "spell is not ready yet" carries no duration and there is no item tooltip to
         // read one off, so report it here. The cast below remains the authority; this only explains.
-        uint32 cooldown = player->GetSpellCooldownDelay(HEARTHSTONE_SPELL_ID);
+        uint32 cooldown = player->GetSpellHistory()->GetRemainingCooldown(HEARTHSTONE_SPELL_ID);
         if (cooldown > 0)
         {
             ChatHandler(player->GetSession()).SendSysMessage(
@@ -1047,13 +1048,13 @@ namespace ModArchipelaWoW
 
         if (apCharacter->TeleportToPlayer(destination))
         {
-            player->AddSpellCooldown(FRIEND_TELEPORT_SPELL_ID, 0, FRIEND_TELEPORT_COOLDOWN);
+            player->GetSpellHistory()->AddCooldown(FRIEND_TELEPORT_SPELL_ID, 0, FRIEND_TELEPORT_COOLDOWN);
         }
     }
 
     bool AP_Stone::RefuseFriendTeleportOnCooldown()
     {
-        uint32 cooldown = player->GetSpellCooldownDelay(FRIEND_TELEPORT_SPELL_ID);
+        uint32 cooldown = player->GetSpellHistory()->GetRemainingCooldown(FRIEND_TELEPORT_SPELL_ID);
         if (cooldown == 0)
         {
             return false;
